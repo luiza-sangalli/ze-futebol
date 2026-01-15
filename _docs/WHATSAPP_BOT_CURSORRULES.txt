@@ -1,0 +1,308 @@
+# =============================================================================
+# WHATSAPP AI BOT - CURSOR RULES
+# =============================================================================
+# Copie este arquivo para .cursorrules na raiz do seu novo projeto
+# Gerado em: 2025-12-04
+# =============================================================================
+
+## 🎯 VISÃO GERAL
+
+Este projeto é um bot conversacional no WhatsApp usando:
+- Backend: Node.js + TypeScript + NestJS
+- IA: Azure OpenAI (GPT-4) + LangChain/LangGraph  
+- Database: PostgreSQL (Prisma) + Redis
+- Mensageria: WhatsApp Business API (Meta Cloud API)
+- Deploy: Railway
+
+## 📁 ESTRUTURA DE PASTAS
+
+```
+src/
+├── agent/           # Agente de IA (LangGraph)
+│   ├── agent.module.ts
+│   ├── agent.service.ts
+│   └── prompts/system-prompt.ts
+├── tools/           # Ferramentas do agente
+│   ├── tools.module.ts
+│   └── tools.service.ts
+├── whatsapp/        # Integração WhatsApp
+│   ├── whatsapp.module.ts
+│   ├── whatsapp.controller.ts
+│   └── whatsapp.service.ts
+├── session/         # Gerenciamento de sessões
+├── redis/           # Cliente Redis
+├── database/        # Prisma/PostgreSQL
+├── finops/          # Controle de custos
+├── alerts/          # Sistema de alertas
+├── health/          # Health check
+├── config/configuration.ts
+├── app.module.ts
+└── main.ts
+```
+
+## 🔧 CONVENÇÕES DE CÓDIGO
+
+### Nomenclatura
+- Arquivos: kebab-case (user-service.ts)
+- Classes: PascalCase (UserService)
+- Funções/Variáveis: camelCase (getUserById)
+- Constantes: UPPER_SNAKE_CASE (MAX_RETRIES)
+
+### NestJS Patterns
+- Um módulo por feature com: module, service, controller (opcional)
+- Usar @Injectable() para services
+- Injeção de dependência via constructor
+- Logger por classe: `private readonly logger = new Logger(ClassName.name)`
+
+### TypeScript
+- Sempre usar tipos explícitos
+- Preferir interfaces a types
+- Usar zod para validação de schemas
+- Async/await ao invés de promises
+
+## 🤖 AGENTE DE IA (LangGraph)
+
+### Estrutura do Agente
+```typescript
+import { StateGraph, END, START, Annotation } from '@langchain/langgraph'
+import { ToolNode } from '@langchain/langgraph/prebuilt'
+import { AzureChatOpenAI } from '@langchain/openai'
+
+const AgentState = Annotation.Root({
+  messages: Annotation<BaseMessage[]>({
+    reducer: (x, y) => x.concat(y),
+  }),
+  phoneNumber: Annotation<string>(),
+})
+
+const graph = new StateGraph(AgentState)
+  .addNode('agent', callModel)
+  .addNode('tools', new ToolNode(tools))
+  .addEdge(START, 'agent')
+  .addConditionalEdges('agent', shouldContinue)
+  .addEdge('tools', 'agent')
+  .compile()
+```
+
+### Definição de Tools
+```typescript
+import { tool } from '@langchain/core/tools'
+import { z } from 'zod'
+
+const myTool = tool(
+  async ({ param }) => {
+    const result = await doSomething(param)
+    return JSON.stringify(result)
+  },
+  {
+    name: 'tool_name',
+    description: 'Descrição clara de quando usar',
+    schema: z.object({
+      param: z.string().describe('Descrição do parâmetro'),
+    }),
+  }
+)
+```
+
+### System Prompt Template
+```typescript
+export const SYSTEM_PROMPT = `Você é [NOME], um assistente que [PROPÓSITO].
+
+## PERSONALIDADE
+- [Características]
+- Linguagem: [formal/informal]
+
+## FERRAMENTAS
+1. **tool_name** - Quando usar
+
+## REGRAS
+- SEMPRE: [obrigatórios]
+- NUNCA: [proibições]
+
+## FORMATO
+- Máximo X caracteres
+- Emojis com moderação
+`
+```
+
+## 📱 WHATSAPP INTEGRATION
+
+### Webhook Endpoints
+```typescript
+@Controller('webhook')
+export class WhatsappController {
+  @Get()  // Verificação
+  verifyWebhook(@Query() query) {
+    if (query['hub.verify_token'] === this.verifyToken) {
+      return query['hub.challenge']
+    }
+    throw new ForbiddenException()
+  }
+
+  @Post()  // Receber mensagens
+  async handleWebhook(@Body() body) {
+    const message = body.entry?.[0]?.changes?.[0]?.value?.messages?.[0]
+    if (message) await this.processMessage(message)
+    return 'OK'
+  }
+}
+```
+
+### Enviar Mensagens
+```typescript
+// Texto simples
+await this.httpClient.post(`/${phoneNumberId}/messages`, {
+  messaging_product: 'whatsapp',
+  to,
+  type: 'text',
+  text: { body: text },
+})
+
+// Botões interativos (máx 3)
+interactive: {
+  type: 'button',
+  body: { text },
+  action: {
+    buttons: buttons.map(b => ({
+      type: 'reply',
+      reply: { id: b.id, title: b.title.substring(0, 20) },
+    })),
+  },
+}
+```
+
+## 🗄️ PRISMA SCHEMA ESSENCIAL
+
+```prisma
+model Session {
+  id           String   @id @default(uuid())
+  phoneNumber  String   @unique @map("phone_number")
+  lastActivity DateTime @default(now())
+  metadata     Json?
+  messages     Message[]
+  @@map("sessions")
+}
+
+model Message {
+  id        String      @id @default(uuid())
+  sessionId String      @map("session_id")
+  role      MessageRole
+  content   String
+  session   Session     @relation(fields: [sessionId], references: [id])
+  @@map("messages")
+}
+
+model UserPreference {
+  id          String @id @default(uuid())
+  phoneNumber String @unique @map("phone_number")
+  preferences Json?
+  @@map("user_preferences")
+}
+
+model TokenUsage {
+  id           String  @id @default(uuid())
+  phoneNumber  String? @map("phone_number")
+  model        String
+  inputTokens  Int     @map("input_tokens")
+  outputTokens Int     @map("output_tokens")
+  costUsd      Decimal @map("cost_usd")
+  createdAt    DateTime @default(now())
+  @@map("token_usage")
+}
+```
+
+## 💰 FINOPS - CUSTOS
+
+```typescript
+const PRICING = {
+  'gpt-4': { input: 30.00, output: 60.00 },      // /1M tokens
+  'gpt-4o': { input: 2.50, output: 10.00 },
+  'gpt-4o-mini': { input: 0.15, output: 0.60 },  // Mais barato!
+}
+
+calculateCost(model, inputTokens, outputTokens) {
+  const p = PRICING[model]
+  return (inputTokens/1e6)*p.input + (outputTokens/1e6)*p.output
+}
+```
+
+## 🔄 REDIS - SESSÕES
+
+```typescript
+// Histórico de conversa com TTL de 30 min
+async addToHistory(phone: string, msg: Message) {
+  const key = `conversation:${phone}`
+  const history = await this.getHistory(phone)
+  history.push(msg)
+  await this.client.setEx(key, 1800, JSON.stringify(history.slice(-20)))
+}
+```
+
+## 🚀 DEPLOY RAILWAY
+
+### Variáveis de Ambiente
+```
+NODE_ENV=production
+DATABASE_URL=postgresql://...
+REDIS_HOST=redis.railway.internal
+REDIS_PORT=6379
+REDIS_PASSWORD=...
+AZURE_API_KEY=...
+AZURE_API_BASE=https://instance.openai.azure.com
+WHATSAPP_ACCESS_TOKEN=...
+WHATSAPP_PHONE_NUMBER_ID=...
+WHATSAPP_VERIFY_TOKEN=...
+```
+
+### Comandos
+```bash
+railway login
+railway init
+railway add  # PostgreSQL
+railway add  # Redis
+railway up
+railway domain
+```
+
+## ✅ CHECKLIST NOVO PROJETO
+
+1. [ ] nest new projeto
+2. [ ] Instalar: @langchain/*, @prisma/client, redis, axios, zod
+3. [ ] Configurar Prisma + PostgreSQL
+4. [ ] Configurar Redis
+5. [ ] Criar módulos: database, redis, config, health
+6. [ ] Criar WhatsApp webhook
+7. [ ] Criar agent com LangGraph
+8. [ ] Definir tools
+9. [ ] Criar system prompt
+10. [ ] Implementar FinOps
+11. [ ] Deploy Railway
+12. [ ] Configurar webhook no Meta
+
+## 📚 DEPENDÊNCIAS
+
+```json
+{
+  "@langchain/core": "^0.3.x",
+  "@langchain/langgraph": "^0.2.x",
+  "@langchain/openai": "^0.3.x",
+  "@nestjs/common": "^10.x",
+  "@nestjs/config": "^3.x",
+  "@nestjs/core": "^10.x",
+  "@nestjs/schedule": "^4.x",
+  "@prisma/client": "^5.x",
+  "axios": "^1.x",
+  "redis": "^4.x",
+  "zod": "^3.x"
+}
+```
+
+## 🎨 BOAS PRÁTICAS BOT
+
+- Respostas: máx 800 chars
+- Emojis: 1-2 por mensagem
+- Sempre terminar com engajamento
+- Rate limiting por usuário
+- Logs estruturados
+- Health check endpoint
+

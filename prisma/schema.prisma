@@ -1,0 +1,149 @@
+// Zé Resenha - Database Schema
+// Created: 2025-12-01
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================
+// SESSION MANAGEMENT
+// =============================================
+
+model Session {
+  id           String    @id @default(uuid())
+  phoneNumber  String    @map("phone_number")
+  isActive     Boolean   @default(true) @map("is_active")
+  lastActivity DateTime  @default(now()) @map("last_activity")
+  metadata     Json?
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  
+  messages     Message[]
+  
+  @@unique([phoneNumber])
+  @@map("sessions")
+}
+
+model Message {
+  id          String      @id @default(uuid())
+  sessionId   String      @map("session_id")
+  role        MessageRole
+  content     String
+  metadata    Json?
+  createdAt   DateTime    @default(now()) @map("created_at")
+  
+  session     Session     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  
+  @@index([sessionId])
+  @@map("messages")
+}
+
+enum MessageRole {
+  user
+  assistant
+  system
+  tool
+}
+
+// =============================================
+// FINOPS - COST TRACKING
+// =============================================
+
+model TokenUsage {
+  id             String   @id @default(uuid())
+  sessionId      String?  @map("session_id")
+  phoneNumber    String?  @map("phone_number")
+  model          String
+  inputTokens    Int      @map("input_tokens")
+  outputTokens   Int      @map("output_tokens")
+  totalTokens    Int      @map("total_tokens")
+  costUsd        Decimal  @map("cost_usd") @db.Decimal(10, 6)
+  createdAt      DateTime @default(now()) @map("created_at")
+  
+  @@index([createdAt])
+  @@index([phoneNumber])
+  @@map("token_usage")
+}
+
+model ApiCall {
+  id           String   @id @default(uuid())
+  sessionId    String?  @map("session_id")
+  phoneNumber  String?  @map("phone_number")
+  endpoint     String
+  method       String
+  statusCode   Int      @map("status_code")
+  latencyMs    Int      @map("latency_ms")
+  errorMessage String?  @map("error_message")
+  createdAt    DateTime @default(now()) @map("created_at")
+  
+  @@index([createdAt])
+  @@index([endpoint])
+  @@map("api_calls")
+}
+
+model DailyCost {
+  id           String   @id @default(uuid())
+  date         DateTime @db.Date
+  tokenCostUsd Decimal  @map("token_cost_usd") @db.Decimal(10, 4)
+  apiCalls     Int      @map("api_calls")
+  sessions     Int
+  messages     Int
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  
+  @@unique([date])
+  @@map("daily_costs")
+}
+
+// =============================================
+// CACHE
+// =============================================
+
+model CacheEntry {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     Json
+  ttl       Int      // Time to live in seconds
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  
+  @@index([expiresAt])
+  @@map("cache_entries")
+}
+
+// =============================================
+// ANALYTICS
+// =============================================
+
+model UserPreference {
+  id           String   @id @default(uuid())
+  phoneNumber  String   @unique @map("phone_number")
+  favoriteTeam String?  @map("favorite_team")
+  preferences  Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  
+  @@map("user_preferences")
+}
+
+model IntentLog {
+  id          String   @id @default(uuid())
+  sessionId   String?  @map("session_id")
+  phoneNumber String?  @map("phone_number")
+  userMessage String   @map("user_message")
+  intent      String
+  confidence  Decimal  @db.Decimal(3, 2)
+  toolUsed    String?  @map("tool_used")
+  success     Boolean
+  createdAt   DateTime @default(now()) @map("created_at")
+  
+  @@index([intent])
+  @@index([createdAt])
+  @@map("intent_logs")
+}
+
